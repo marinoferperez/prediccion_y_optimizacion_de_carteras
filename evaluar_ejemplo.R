@@ -1,6 +1,10 @@
 # Ejecutar desde la carpeta entrega_estudiantes.
 source("eval_funcs.R")
-source("funciones_dummy.R")
+source("our_funcs.R")
+
+if (!requireNamespace("NlcOptim", quietly = TRUE)) {
+  install.packages("NlcOptim", repos = "https://cloud.r-project.org")
+}
 
 datos <- read.csv("datos/stock_returns_train.csv")
 activos <- paste0("X", 1:5)
