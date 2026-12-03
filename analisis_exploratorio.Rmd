@@ -1,5 +1,587 @@
 ---
-title: "analisis_exploratorio"
-output: html_document
+title: "Análisis exploratorio de rendimientos financieros"
+subtitle: "Proyecto de predicción y optimización de carteras"
+author: "Estadística y Optimización — Curso 2026-2027"
+output:
+  html_document:
+    toc: true
+    toc_depth: 3
+    number_sections: true
 ---
 
+# Introducción
+
+El objetivo es estudiar las propiedades estadísticas y temporales de las cinco series de rendimientos financieros X1, X2, X3, X4 y X5.
+
+Con el análisis se pretende identificar patrones y estructuras que puedan aprovecharse para estimar la media y la matriz de covarianzas del siguiente periodo mediante `getPred()`.
+
+# Metodología
+
+Disponemos de 378 observaciones cronológicas.
+
+Para evitar el **data leakage** al seleccionar los mejores modelos, el análisis exploratorio se realizará exclusivamente sobre las primeras 258 observaciones (**train**).
+
+Los 120 restantes se reservarán para evaluar posteriormente la capacidad predictiva de los modelos seleccionados.
+
+# 1. Comprensión y análisis descriptivo de los datos
+
+## 1.1. Carga, estructura y calidad de los datos
+
+En primer lugar, cargamos los datos y comprobamos su estructura.
+
+Es importante tener en cuenta que los rendimientos están expresados en fracción, por lo que, por ejemplo, un valor de 0.01 representa una rentabilidad diaria del 1 %.
+
+```{r}
+datos <- read.csv("datos/stock_returns_train.csv")
+activos <- paste0("X", 1:5)
+
+str(datos)
+```
+
+Si analizamos los tipos de cada variable, **fecha** es de tipo `caracter`, por lo que la convertimos a `Date`.
+
+```{r}
+datos$fecha <- as.Date(datos$fecha, format = "%Y-%m-%d")
+str(datos)
+```
+
+- `periodo`: variable que identifica el orden temporal.
+
+- `fecha`
+
+- `X1` a `X5`: variables numéricas que representan rendimientos diarios en fracción.
+
+```{r}
+head(datos)
+```
+
+### Comprobación de la calidad
+
+Verificamos que el conjunto contiene las 378 observaciones esperadas, que las cinco series son numéricas y finitas, y que las fechas están ordenadas sin duplicados.
+
+```{r}
+stopifnot(
+  nrow(datos) == 378,
+  all(c("periodo", "fecha", activos) %in% names(datos)),
+  all(vapply(datos[activos], is.numeric, logical(1))),
+  all(is.finite(as.matrix(datos[activos]))),
+  !anyNA(datos$fecha),
+  anyDuplicated(datos$fecha) == 0,
+  !is.unsorted(datos$fecha),
+  identical(as.integer(datos$periodo), seq_len(nrow(datos)))
+)
+
+# val faltantes por columna
+colSums(is.na(datos))
+range(datos$fecha)
+```
+
+### División temporal
+
+Reservamos las primeras 258 observaciones para el análisis exploratorio y el entrenamiento de modelos.
+
+Las 120 observaciones restantes se utilizarán para evaluar las predicciones fuera de muestra.
+
+```{r}
+train <- datos[1:258, , drop = FALSE]
+val <- datos[259:378, , drop = FALSE]
+
+# matrix de rendimientos para el analsis
+X <- as.matrix(train[, activos, drop = FALSE])
+
+data.frame(
+  Conjunto = c("Ajuste", "Validación"),
+  Observaciones = c(nrow(train), nrow(val)),
+  Inicio = c(min(train$fecha), min(val$fecha)),
+  Fin = c(max(train$fecha), max(val$fecha))
+)
+```
+
+### Conclusiones
+
+No es necesario aplicar técnicas de imputación ni eliminar observaciones antes de comenzar el análisis.
+
+## 1.2. Estadística descriptiva de los activos
+
+Principalmente, fijaremos el análisis en:
+
+- **Media muestral**: estima el rendimiento esperado de cada activos.
+
+- **Varianza y desviación típica**: cuantifican la dispersión
+
+### Resumen estadístico
+
+Complementamos el resumen estadístico de `summary()` con la varianza y desviación típica de cada activo, fundamentales para estimar el riesgo de las carteras.
+
+```{r}
+X_pct <- X * 100
+
+resumen_pct <- data.frame(
+  Min        = apply(X_pct, 2, min),
+  Q1         = apply(X_pct, 2, quantile, probs = 0.25),
+  Mediana    = apply(X_pct, 2, median),
+  Media      = apply(X_pct, 2, mean),
+  Q3         = apply(X_pct, 2, quantile, probs = 0.75),
+  Max        = apply(X_pct, 2, max),
+  Varianza   = apply(X_pct, 2, var),
+  DesvTipica = apply(X_pct, 2, sd)
+)
+
+resumen_pct <- as.data.frame(t(resumen_pct))
+print(round(resumen_pct, 4))
+```
+
+Podemos ver que hay diferencias significantes entre los 5 activos, tanto en los rendimientos medios como en su variabilidad.
+
+En cuanto a la `rentabilidad`, **X5 tiene la mayor media diaria (0,313 %)**, mientras que X1 y X3 muestran medias negativas (−0,123 % y −0,099 %, respectivamente). Esto significa que, durante el periodo analizado, X5 obtuvo los mejores rendimientos diarios en promedio, mientras que X1 y X3 registraron pérdidas medias. No obstante, son valores que corresponden a medias históricas, no predicciones de rendimientos futuros.
+
+Respecto a la `dispersión`, **X4 destaca por tener una volatilidad mucho mayor que el resto**, con una desviación típica diaria del 4,740 %, casi cinco veces la de X5 (0,945 %). Esto significa que sus rendimientos varían bastante más de un día a otro, llegando a registrar pérdidas del 13,710 % y ganancias del 11,190 %. Por tanto, aunque su rentabilidad media es ligeramente positiva (0,076 %), es un activo con un rendimiento mucho más variable e incierto.
+
+Por otra parte, **X5 combina la mayor rentabilidad media con la menor volatilidad** del conjunto, lo que supone una relación favorable entre rendimiento histórico y riesgo. Sin embargo, antes de considerar que este activo es preferible para la inversión, debemos comprobar si esto se mantiene en el tiempo.
+
+## 1.3. Análisis de las distribuciones y valores atípicos
+
+Con las medidas estadisticas calculadas no podemos saber como se distribuyen sus rendimientos a lo largo del tiempo.
+
+Por ello, analizamos la forma de sus distribuciones mediante histogramas y boxplots.
+
+### 1.3.1. Histogramas de los rendimientos
+
+Los histogramas nos permiten visualizar cómo se distribuyen los rendimientos de cada activo, mostrando en qué valores se concentran y cuáles aparecen con menor frecuencia.
+
+Nos interesa observar si las distribuciones tienen una forma aproximadamente simétrica, si presentan colas pronunciadas y si existen diferencias importantes entre los activos.
+
+```{r}
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+
+datos_largos <- train %>%
+  pivot_longer(
+    cols = all_of(activos),
+    names_to = "Activo",
+    values_to = "Rendimiento"
+  ) %>%
+  mutate(Rendimiento = Rendimiento * 100)
+
+ggplot(datos_largos, aes(x = Rendimiento)) +
+  geom_histogram(
+    bins = 25,
+    fill = "steelblue",
+    color = "white"
+  ) +
+  facet_wrap(~ Activo, scales = "free", ncol = 3) +
+  labs(
+    title = "Distribución de los rendimientos por activo",
+    x = "Rendimiento diario (%)",
+    y = "Frecuencia"
+  ) +
+  theme_minimal()
+```
+
+Los histogramas confirman las diferencias de dispersión que habíamos visto anteriormente, destacando **X4 por su elevada variabilidad** frente al resto de activos, que alcanza más de un 10 % tanto en ganancias como pérdidas.
+
+Además, l**os cinco activos tienen distribuciones aproximadamente acampanadas y muy simétricas**, por lo que podrían aproximarse a una distribución normal.
+
+### 1.3.2. Boxplots y valores atípicos
+
+Los boxplots nos permiten comparar la dispersión de los cinco activos de una forma más visual, mostrando sus medianas, cuartiles y posibles valores atípicos.
+
+Sin embargo, que un rendimiento sea considerado atípico no significa necesariamente que sea incorrecto. Por tanto, no eliminaremos estas observaciones sin una justificación clara.
+
+```{r}
+
+ggplot(datos_largos, aes(x = Activo, y = Rendimiento)) +
+  geom_boxplot(
+    fill = "steelblue",
+    alpha = 0.7,
+    outlier.color = "red"
+  ) +
+  labs(
+    title = "Dispersión de los rendimientos por activo",
+    x = "Activo",
+    y = "Rendimiento diario (%)"
+  ) +
+  theme_minimal()
+
+```
+
+Confirman que **X4 tiene una variabilidad mucho mayor que el resto**, mientras que estos tienen rendimientos más concentrados alrededor de sus medianas.
+
+También observamos que **X5 tiene la mediana más alta**, por lo que sus rendimientos diarios suelen situarse en valores más positivos que los del resto.
+
+En cuanto a los **valores atípicos**, encontramos uno en X1, X2, X4 y X5, mientras que X3 no presenta ninguno. Destaca especialmente X4, con una pérdida muy baja. No obstante, aunque este último sea muy pronunciado, no tienen por qué ser errores, por lo que no los eliminamos.
+
+Por tanto, los valores atípicos no son especialmente frecuentes en ninguna de las cinco series.
+
+### 1.3.3. Asimetría y curtosis
+
+Para complementar los gráficos, calcularemos dos medidas que nos ayudan a describir la forma de las distribuciones:
+
+- **Asimetría:** indica si los rendimientos se distribuyen de manera aproximadamente simétrica o si una de las colas tiene mayor peso. Un valor cercano a cero indica poca asimetría.
+
+- **Exceso de curtosis:** permite comparar el peso de las colas con el de una distribución normal. Un valor cercano a cero indica una curtosis similar a la normal, mientras que valores positivos pueden señalar colas más pesadas.
+
+```{r}
+# asimetría de cada activo
+asimetria <- apply(X, 2, function(x) {
+  m2 <- mean((x - mean(x))^2)
+  mean((x - mean(x))^3) / m2^(3/2)
+})
+
+# exceso de curtosis
+curtosis <- apply(X, 2, function(x) {
+  m2 <- mean((x - mean(x))^2)
+  mean((x - mean(x))^4) / m2^2 - 3
+})
+
+data.frame(
+  Activo = activos,
+  Asimetria = round(asimetria, 3),
+  Exceso_curtosis = round(curtosis, 3)
+)
+
+```
+
+Los cinco activos tienen **asimetrías cercanas a cero y excesos de curtosis ligeramente negativos**, lo que refuerza lo visto en los histogramas. Por tanto, una distribución normal podría ser una aproximación razonable.
+
+### 1.3.4. Gráficos Q-Q
+
+Para comprobar si pueden aproximarse a una distribución normal, utiizamos gráficos Q-Q, que comparan los cuantiles observados con los de una distribución normal teórica.
+
+```{r}
+ggplot(datos_largos, aes(sample = Rendimiento)) +
+  stat_qq(color = "steelblue", alpha = 0.7) +
+  stat_qq_line(color = "red", linewidth = 0.8) +
+  facet_wrap(~ Activo, scales = "free_y", ncol = 3) +
+  labs(
+    title = "Gráficos Q-Q de los rendimientos por activo",
+    x = "Cuantiles teóricos de la normal",
+    y = "Cuantiles observados (%)"
+  ) +
+  theme_minimal()
+```
+
+**Como la mayoria de puntos siguen la recta de referencia**, hay un buen ajuste a la distribución normal. Aunque aparecen pequeñas desviaciones en los extremos, no son especialmente importantes.
+
+Por tanto, **la normalidad puede ser una aproximación razonable** para los rendimientos
+
+## 2. Análisis temporal y estacionariedad
+
+### 2.1. Evolución temporal de los rendimientos
+
+Representamos la evolución temporal de los rendimientos de cada activo para identificar posibles tendencias, cambios en su nivel medio o periodos de mayor volatilidad.
+
+Con esto podremos saber si las series son estables a lo largo del tiempo.
+
+```{r}
+ggplot(datos_largos, aes(x = fecha, y = Rendimiento)) +
+  geom_line(color = "steelblue", linewidth = 0.5) +
+  geom_hline(yintercept = 0, linetype = "dashed", color = "red") +
+  facet_wrap(~ Activo, scales = "free_y", ncol = 2) +
+  labs(
+    title = "Evolución temporal de los rendimientos",
+    x = "Fecha",
+    y = "Rendimiento diario (%)"
+  ) +
+  theme_minimal()
+```
+
+Los rendimientos no muestran sin tendencias claras. Sin embargo, **X2 presenta una etapa más negativa a mediados de 2023 y una recuperación al final, mientras que X3 pasa de rendimientos mayoritariamente positivos a negativos**, lo que podría indicar dependencia temporal.
+
+Por otro lado, una vez más, **X4 destaca por su alta volatilidad**, mientras que X5 mantiene un comportamiento generalmente más positivo, coherente con el analisis anterior.
+
+### 2.2. Medias y desviaciones típicas móviles
+
+Para estudiar si la media y la volatilidad de los activos se mantienen estables a lo largo del tiempo, calculamos **medias y desviaciones típicas utilizando ventanas de 25 observaciones**, aproximadamente un mes.
+
+Esto nos permitirá identificar posibles cambios en el comportamiento de las series y obtener una primera aproximación a su estacionariedad.
+
+```{r}
+ventana <- 25
+
+calcular_movil <- function(x, n, funcion) {
+  sapply(seq_along(x), function(i) {
+    if (i < n) NA_real_
+    else funcion(x[(i - n + 1):i])
+  })
+}
+
+datos_moviles <- datos_largos %>%
+  group_by(Activo) %>%
+  arrange(fecha, .by_group = TRUE) %>%
+  mutate(
+    Media_movil = calcular_movil(Rendimiento, ventana, mean),
+    SD_movil = calcular_movil(Rendimiento, ventana, sd)
+  ) %>%
+  ungroup()
+```
+
+```{r}
+
+ggplot(datos_moviles, aes(x = fecha)) +
+  geom_line(aes(y = Rendimiento), color = "grey70", alpha = 0.5) +
+  geom_line(aes(y = Media_movil), color = "steelblue", linewidth = 0.9) +
+  geom_hline(yintercept = 0, linetype = "dashed", color = "red") +
+  facet_wrap(~ Activo, scales = "free_y", ncol = 2) +
+  labs(
+    title = "Evolución de las medias móviles (25 días)",
+    x = "Fecha",
+    y = "Rendimiento diario (%)"
+  ) +
+  theme_minimal()
+
+```
+
+```{r}
+
+ggplot(datos_moviles, aes(x = fecha, y = SD_movil)) +
+  geom_line(color = "steelblue", linewidth = 0.8) +
+  facet_wrap(~ Activo, scales = "free_y", ncol = 2) +
+  labs(
+    title = "Evolución de la volatilidad móvil (25 días)",
+    x = "Fecha",
+    y = "Desviación típica móvil (%)"
+  ) +
+  theme_minimal()
+
+```
+
+Las medias enventanadas confirman los cambios observados anteriormente en X2 y X3, mientras que **X1, X4 y X5 mantienen medias relativamente estables**.
+
+En cuanto a la volatilidad, destaca que **X4 presenta una disminución progresiva durante buena parte del periodo**, mientras que los demás activos muestran oscilaciones sin una tendencia tan clara.
+
+Estos resultados sugieren posibles cambios en la media o varianza de algunas series, aunque será necesario estudiar su estacionariedad para obtener conclusiones más sólidas.
+
+### 2.3. Análisis de estacionariedad
+
+Para complementar el análisis gráfico anterior, aplicamos los contrastes **ADF y KPSS**, que parten de hipótesis nulas opuestas:
+
+- **ADF:** supone que la serie tiene una raíz unitaria. Si el estadístico es menor que el valor crítico, rechazamos esta hipótesis.
+
+- **KPSS:** supone que la serie es estacionaria. Si el estadístico supera el valor crítico, rechazamos la estacionariedad.
+
+Utilizamos un **nivel de significación del 5 %**. Ambos contrastes permiten complementar el análisis gráfico anterior y valorar si necesitamos diferenciar las series antes de ajustar los modelos predictivos.
+
+```{r}
+library(urca)
+
+resultados_est <- do.call(rbind, lapply(activos, function(a) {
+  
+  serie <- train[[a]]
+  
+  # ADF: H0 = existencia de raíz unitaria
+  adf <- ur.df(serie, type = "drift",
+               lags = 10, selectlags = "AIC")
+  
+  # KPSS: H0 = estacionariedad alrededor de un nivel
+  kpss <- ur.kpss(serie, type = "mu", lags = "short")
+  
+  adf_stat <- as.numeric(adf@teststat[1, "tau2"])
+  adf_crit <- as.numeric(adf@cval["tau2", "5pct"])
+  
+  kpss_stat <- as.numeric(kpss@teststat)
+  
+  kpss_crit <- as.numeric(kpss@cval[1, "5pct"])
+  
+  data.frame(
+    Activo = a,
+    ADF = round(adf_stat, 3),
+    ADF_critico = round(adf_crit, 3),
+    KPSS = round(kpss_stat, 3),
+    KPSS_critico = round(kpss_crit, 3),
+    Rechaza_ADF = adf_stat < adf_crit,
+    Rechaza_KPSS = kpss_stat > kpss_crit
+  )
+}))
+
+resultados_est
+```
+
+Los contrastes ADF y KPSS ofrecen **resultados compatibles con la estacionariedad en X1, X2, X4 y X5**.
+
+Sin embargo, **X3 tiene resultados contradictorios**, posiblemente relacionados con los cambios en su media observados anteriormente.
+
+Por tanto, podemos considerar inicialmente modelos **ARMA sin diferenciación**, aunque será necesario estudiar X3 con mayor detalle y comprobar posteriormente la adecuación de los modelos.
+
+## 3. Análisis de autocorrelación
+
+### 3.1. Funciones ACF y PACF
+
+Analizamos las funciones de autocorrelación (ACF) y autocorrelación parcial (PACF) para detectar posibles dependencias entre los rendimientos de distintos días.
+
+La **ACF mide la correlación entre observaciones separadas por un retardo**, mientras que la **PACF elimina la influencia lineal de los retardos intermedios**.
+
+Sus patrones nos ayudarán a identificar posibles componentes autorregresivas (AR) y de medias móviles (MA) para los modelos predictivos, tal y como explica el temario.
+
+```{r acf_activos, fig.width=13, fig.height=7}
+par(mfrow = c(2, 3), mar = c(4, 4, 3, 1))
+
+for (a in activos) {
+  acf(train[[a]],
+      lag.max = 20,
+      main = paste("ACF -", a))
+}
+
+par(mfrow = c(1, 1))
+```
+
+```{r pacf_activos, fig.width=13, fig.height=7}
+par(mfrow = c(2, 3), mar = c(4, 4, 3, 1))
+
+for (a in activos) {
+  pacf(train[[a]],
+       lag.max = 20,
+       main = paste("PACF -", a))
+}
+
+par(mfrow = c(1, 1))
+```
+
+Los cinco activos presentan **autocorrelación en los primeros retardos**, lo que sugiere que sus rendimientos pasados podrían aportar información para la predicción.
+
+En **X1, X2, X4 y X5**, la ACF decae progresivamente y la PACF destaca principalmente en el primer retardo, siguiendo el patrón característico de un **AR(1)**.
+
+Por su parte, **X3 muestra una dependencia más compleja**, con correlaciones importantes en los dos primeros retardos, lo que sugiere considerar un **AR(2)**.
+
+Estos modelos constituyen candidatos iniciales que deberán compararse mediante criterios de ajuste y análisis de residuos antes de seleccionar los definitivos.
+
+## 4. Correlaciones y covarianzas entre activos
+
+### 4.1. Matriz de correlaciones
+
+Analizamos las correlaciones entre los rendimientos de los cinco activos para identificar si tienden a moverse en la misma dirección o en direcciones opuestas.
+
+Esto resulta especialmente relevante para la **diversificación de la cartera**, ya que combinar activos poco correlacionados puede ayudar a reducir su riesgo.
+
+```{r}
+correlaciones <- cor(X)
+round(correlaciones, 3)
+```
+
+```{r}
+
+corr_largos <- as.data.frame(as.table(correlaciones))
+
+ggplot(corr_largos, aes(x = Var1, y = Var2, fill = Freq)) +
+  geom_tile(color = "white") +
+  geom_text(aes(label = round(Freq, 2)), size = 4) +
+  scale_fill_gradient2(
+    low = "firebrick",
+    mid = "white",
+    high = "steelblue",
+    midpoint = 0,
+    limits = c(-1, 1)
+  ) +
+  coord_equal() +
+  labs(
+    title = "Matriz de correlaciones entre activos",
+    x = "Activo",
+    y = "Activo",
+    fill = "Correlación"
+  ) +
+  theme_minimal()
+```
+
+```{r}
+covarianzas <- cov(X)
+round(covarianzas, 6)
+```
+
+**X1 y X2 presentan la mayor correlación (0,69)**, mientras que X1 y X5 son los únicos activos con correlación negativa (−0,14), lo que podría favorecer su combinación para diversificar la cartera.
+
+Por otro lado, **X4 destaca por su elevada varianza y sus mayores covarianzas**, especialmente con X3, por lo que puede tener una influencia importante en el riesgo conjunto.
+
+Estos resultados muestran la importancia de considerar tanto las rentabilidades esperadas como las relaciones entre activos al optimizar la cartera.
+
+### 4.3. Evolución temporal de las correlaciones
+
+Para comprobar si las relaciones entre activos se mantienen estables, calculamos **correlaciones móviles utilizando ventanas de 60 observaciones**.
+
+Analizamos algunas de las parejas más representativas de la matriz anterior, con el objetivo de identificar posibles cambios que puedan influir en la estimación de las covarianzas futuras.
+
+```{r}
+ventana_cor <- 60
+
+pares <- list(
+  c("X1", "X2"),
+  c("X1", "X5"),
+  c("X3", "X4"),
+  c("X4", "X5")
+)
+
+cor_moviles <- do.call(rbind, lapply(pares, function(par) {
+  dias <- ventana_cor:nrow(train)
+  
+  data.frame(
+    fecha = train$fecha[dias],
+    Par = paste(par, collapse = " - "),
+    Correlacion = sapply(dias, function(i) {
+      indices <- (i - ventana_cor + 1):i
+      cor(train[[par[1]]][indices],
+          train[[par[2]]][indices])
+    })
+  )
+}))
+
+# Correlaciones calculadas con todo el conjunto de ajuste
+cor_referencia <- data.frame(
+  Par = sapply(pares, paste, collapse = " - "),
+  Correlacion = sapply(pares, function(par) {
+    cor(train[[par[1]]], train[[par[2]]])
+  })
+)
+
+```
+
+```{r}
+ggplot(cor_moviles, aes(x = fecha, y = Correlacion)) +
+  geom_hline(yintercept = 0, color = "grey70") +
+  geom_hline(
+    data = cor_referencia,
+    aes(yintercept = Correlacion),
+    color = "red",
+    linetype = "dashed"
+  ) +
+  geom_line(color = "steelblue", linewidth = 0.8) +
+  facet_wrap(~ Par, ncol = 2) +
+  labs(
+    title = "Evolución de las correlaciones móviles (60 días)",
+    x = "Fecha",
+    y = "Correlación"
+  ) +
+  theme_minimal()
+
+```
+
+Las correlaciones de **X1–X2 y X3–X4 se mantienen relativamente estables**, mientras que X1–X5 presenta mayores fluctuaciones.
+
+Destaca especialmente **X4–X5**, cuya correlación pasa de valores cercanos a 0,6 a prácticamente cero a mediados de 2023, antes de recuperarse.
+
+Estos cambios sugieren que **una matriz de covarianzas fija podría no reflejar adecuadamente las relaciones entre activos en todo momento**. Por ello, **convendría comparar estimaciones históricas y móviles de la matriz de covarianzas** (`Sigma_hat`) **para comprobar cuál permite predecir mejor el riesgo y optimizar la cartera.**
+
+### 4.4. Dependencia temporal de la volatilidad
+
+Analizamos la **ACF de los rendimientos centrados al cuadrado** para detectar posibles agrupaciones de volatilidad.
+
+Si encontramos autocorrelaciones relevantes, significaría que la magnitud de las fluctuaciones podría depender de observaciones anteriores, lo que justificaría investigar modelos de volatilidad dinámica como ARCH/GARCH.
+
+```{r acf_cuadrados, fig.width=13, fig.height=7}
+# Centramos los rendimientos y los elevamos al cuadrado
+X_cuadrados <- sweep(X, 2, colMeans(X), "-")^2
+
+par(mfrow = c(2, 3), mar = c(4, 4, 3, 1))
+
+for (a in activos) {
+  acf(X_cuadrados[, a],
+      lag.max = 20,
+      main = paste("ACF cuadrados -", a))
+}
+
+par(mfrow = c(1, 1))
+```
+X1, X2, X3 y X5 presentan autocorrelación en los primeros retardos, especialmente X3, lo que podría indicar cierta dependencia temporal en la magnitud de sus fluctuaciones.
+
+En cambio, X4 apenas muestra autocorrelaciones relevantes, pese a ser el activo más volátil.
+
+Estos resultados justifican investigar posibles efectos ARCH/GARCH, especialmente en X3, aunque primero deberemos comprobar si esta dependencia persiste en los residuos de los modelos predictivos.
