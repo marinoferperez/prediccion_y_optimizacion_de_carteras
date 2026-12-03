@@ -1,6 +1,7 @@
 # Ejecutar desde la carpeta entrega_estudiantes.
 source("eval_funcs.R")
 source("our_funcs.R")
+#source("funciones_dummy.R")
 
 if (!requireNamespace("NlcOptim", quietly = TRUE)) {
   install.packages("NlcOptim", repos = "https://cloud.r-project.org")

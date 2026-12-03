@@ -4,11 +4,95 @@
 #' @param X_train Tabla o matriz con las cinco columnas nombradas X1 a X5.
 #' @param X_test_past Observaciones anteriores del bloque de prueba; esta plantilla no las usa.
 #' @return Lista con mu_hat (cinco medias) y Sigma_hat (matriz 5 × 5).
+
+# Función getpred, llamamos a el método que queramos probar
 getPred <- function(X_train, X_test_past = NULL) {
-  activos <- paste0("X", 1:5)
-  train <- as.matrix(X_train[, activos, drop = FALSE])
-  list(mu_hat = colMeans(train), Sigma_hat = stats::cov(train))
+  
+  getPredARIMA(
+    X_train,
+    X_test_past,
+    metodo_cov = "rendimientos"
+  )
 }
+
+
+# Predicción con un ARIMA(2,0,0) por activo
+getPredARIMA <- function(X_train,
+                         X_test_past = NULL,
+                         metodo_cov = "residuos") {
+  
+  activos <- paste0("X", 1:5)
+  
+  # 1. Datos de entrenamiento
+  X <- as.matrix(X_train[, activos, drop = FALSE])
+  
+  # 2. Añadimos los días de prueba que ya conocemos
+  if (!is.null(X_test_past) && nrow(X_test_past) > 0) {
+    
+    nuevos <- as.matrix(
+      X_test_past[, activos, drop = FALSE]
+    )
+    
+    X <- rbind(X, nuevos)
+  }
+  
+  # 3. Preparamos las predicciones y los residuos
+  mu_hat <- numeric(5)
+  
+  residuos <- matrix(
+    NA_real_,
+    nrow = nrow(X),
+    ncol = 5
+  )
+  
+  colnames(residuos) <- activos
+  
+  # 4. Ajustamos un ARIMA a cada activo
+  for (i in 1:5) {
+    
+    modelo <- stats::arima(
+      X[, i],
+      order = c(2, 0, 0), #usamos order 2, que va mejor que 1
+      include.mean = TRUE,
+      method = "ML"
+    )
+    
+    # Media prevista para el siguiente día
+    mu_hat[i] <- as.numeric(
+      predict(modelo, n.ahead = 1)$pred[1]
+    )
+    
+    # Residuos históricos del modelo
+    residuos[, i] <- as.numeric(
+      residuals(modelo)
+    )
+  }
+  
+  names(mu_hat) <- activos
+  
+  # 5. Estimación de la matriz de covarianzas
+  if (metodo_cov == "residuos") {
+    
+    Sigma_hat <- stats::cov(residuos)
+    
+  } else if (metodo_cov == "rendimientos") {
+    
+    Sigma_hat <- stats::cov(X)
+    
+  } else {
+    
+    stop("metodo_cov debe ser 'residuos' o 'rendimientos'")
+  }
+  
+  # 6. Devolvemos las predicciones
+  return(list(
+    mu_hat = mu_hat,
+    Sigma_hat = Sigma_hat
+  ))
+}
+
+
+
 
 #' Plantilla del optimizador de MV. Sustituid los pesos iguales por vuestra solución. El objetivo del inciso usa gamma = 30.
 #' @param mu Vector de cinco medias previstas.
