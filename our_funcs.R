@@ -91,9 +91,6 @@ getPredARIMA <- function(X_train,
   ))
 }
 
-
-
-
 #' Plantilla del optimizador de MV. Sustituid los pesos iguales por vuestra solución. El objetivo del inciso usa gamma = 30.
 #' @param mu Vector de cinco medias previstas.
 #' @param Sigma Matriz de covarianzas prevista de 5 × 5.
@@ -113,16 +110,14 @@ getAlphaMV <- function(mu, Sigma) {
       0, 0, 0, 0, 1
     ), nrow = 6, byrow = TRUE
   )
-  
   # Direcciones de las restricciones
-  directions <- c("=", ">=", ">=", ">=", ">=", ">=")
-  
+  #directions <- c("=", ">=", ">=", ">=", ">=", ">=")
   # Valores del lado derecho de las restricciones
   rhs <- c(1, 0, 0, 0, 0, 0)
   
   # Resolver el problema llamando al optimizador
   solution <- NlcOptim::solnl(
-    X = rep(0.2, 5), #Solución inicial(todos 0.2)
+    X = getAlphaEqual(mu, Sigma), #Solución inicial(todos 0.2)
     objfun = function(w) -Umv(w, mu, Sigma), #Menos funcion para minimizar
     A = -constraints[-1, , drop = FALSE], 
     B = -rhs[-1], # Desigualdades: convertir w >= 0 en -w <= 0
@@ -135,12 +130,39 @@ getAlphaMV <- function(mu, Sigma) {
 }
 
 
-#' Plantilla del optimizador de Log. Sustituid los pesos iguales por vuestra solución. El objetivo del inciso usa gamma = 30.
+#' Optimiza la utilidad logarítmica penalizada con gamma = 30.
 #' @param mu Vector de cinco medias previstas.
 #' @param Sigma Matriz de covarianzas prevista de 5 × 5.
-#' @return Vector de cinco pesos iguales, en el orden de mu.
+#' @return Vector de cinco pesos no negativos que suman uno, en el orden de mu.
 getAlphaLog <- function(mu, Sigma) {
-  rep(1 / length(mu), length(mu))
+  # Matriz de restricciones
+  constraints <- matrix(
+    c(
+      # Restricción 1: w1 + w2 + w3 + w4 + w5 = 1
+      1, 1, 1, 1, 1,
+      # Restricciones 2-6: wi >= 0
+      1, 0, 0, 0, 0,
+      0, 1, 0, 0, 0,
+      0, 0, 1, 0, 0,
+      0, 0, 0, 1, 0,
+      0, 0, 0, 0, 1
+    ),
+    nrow = 6,byrow = TRUE
+  )
+  
+  rhs <- c(1, 0, 0, 0, 0, 0)
+  
+  solution <- NlcOptim::solnl(
+    X = getAlphaEqual(mu, Sigma),
+    objfun = function(w) -Ulog(w, mu, Sigma),
+    A = -constraints[-1, , drop = FALSE],
+    B = -rhs[-1],
+    Aeq = constraints[1, , drop = FALSE],
+    Beq = rhs[1]
+  )
+  
+  w <- as.numeric(solution$par)
+  return(w)
 }
 
 # Inciso 3: ejemplo de utilidad elegida por el equipo.
