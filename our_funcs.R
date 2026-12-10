@@ -11,7 +11,7 @@ getPred <- function(X_train, X_test_past = NULL) {
   getPredARIMA(
     X_train,
     X_test_past,
-    metodo_cov = "rendimientos"
+    metodo_cov = "residuos"
   )
 }
 
@@ -91,10 +91,10 @@ getPredARIMA <- function(X_train,
   ))
 }
 
-#' Plantilla del optimizador de MV. Sustituid los pesos iguales por vuestra solución. El objetivo del inciso usa gamma = 30.
+#' Optimiza la utilidad media-varianza con gamma = 30.
 #' @param mu Vector de cinco medias previstas.
 #' @param Sigma Matriz de covarianzas prevista de 5 × 5.
-#' @return Vector de cinco pesos iguales, en el orden de mu.
+#' @return Vector de cinco pesos no negativos que suman uno, en el orden de mu.
 getAlphaMV <- function(mu, Sigma) {
   
   # Matriz de restricciones
@@ -167,23 +167,81 @@ getAlphaLog <- function(mu, Sigma) {
 
 # Inciso 3: ejemplo de utilidad elegida por el equipo.
 
-#' Ejemplo de objetivo para el inciso 3: media-varianza con gamma = 10,
-#' fijado dentro de la función.
+#' Combina crecimiento logarítmico aproximado, riesgo y diversificación.
 #' @param w Vector de cinco pesos.
 #' @param mu Vector de cinco medias previstas.
 #' @param Sigma Matriz de covarianzas prevista de 5 × 5.
-#' @return Valor escalar de utilidad, mayor para una cartera preferida según el criterio.
-utilidadU <- function(w, mu, Sigma) {
-  gamma <- 10
-  sum(w * mu) - gamma * drop(crossprod(w, Sigma %*% w)) / 2
+#' @return Valor escalar de utilidad que se busca maximizar.
+utilidadU_1<- function(w, mu, Sigma) {
+  # Parámetros del criterio
+  eta <- 1.5
+  lambda <- 0.001
+  
+  # Rendimiento esperado y varianza de la cartera
+  m <- sum(w * mu)
+  v <- as.numeric(t(w) %*% Sigma %*% w)
+  # Aproximación del crecimiento logarítmico
+  crecimiento <- m - (m^2 + v) / 2
+  # Penalización adicional del riesgo
+  riesgo <- eta * v / 2
+  # Penalización por alejarse del reparto uniforme
+  concentracion <- lambda * sum((w - 1 / length(w))^2)
+  
+  return(crecimiento - riesgo - concentracion)
 }
 
+
+#' Combina crecimiento aproximado, riesgo y penalización de pesos extremos.
+#' @param w Vector de cinco pesos.
+#' @param mu Vector de cinco medias previstas.
+#' @param Sigma Matriz de covarianzas prevista de 5 × 5.
+#' @return Utilidad que se busca maximizar.
+utilidadU_2 <- function(w, mu, Sigma) {
+  eta <- 3
+  lambda <- 0.001
+  
+  m <- sum(w * mu)
+  v <- as.numeric(t(w) %*% Sigma %*% w)
+  
+  crecimiento <- m - (m^2 + v) / 2
+  riesgo <- eta * v / 2
+  concentracion <- lambda * sum(w^4)
+  
+  return(crecimiento - riesgo - concentracion)
+}
 
 #' Plantilla del optimizador de rentabilidad. Sustituid los pesos iguales por vuestra solución. Debe usar utilidadU.
 #' @param mu Vector de cinco medias previstas.
 #' @param Sigma Matriz de covarianzas prevista de 5 × 5.
 #' @return Vector de cinco pesos iguales, en el orden de mu.
 getAlphaU <- function(mu, Sigma) {
-  # Plantilla: el equipo debe reemplazar los pesos iguales por su optimizador.
-  rep(1 / length(mu), length(mu))
+    # Matriz de restricciones
+    constraints <- matrix(
+      c(
+        # Restricción 1: w1 + w2 + w3 + w4 + w5 = 1
+        1, 1, 1, 1, 1,
+        # Restricciones 2-6: wi >= 0
+        1, 0, 0, 0, 0,
+        0, 1, 0, 0, 0,
+        0, 0, 1, 0, 0,
+        0, 0, 0, 1, 0,
+        0, 0, 0, 0, 1
+      ),
+      nrow = 6,byrow = TRUE
+    )
+    
+    rhs <- c(1, 0, 0, 0, 0, 0)
+    
+    solution <- NlcOptim::solnl(
+      X = getAlphaEqual(mu, Sigma),
+      objfun = function(w) -utilidadU_1(w, mu, Sigma),
+      A = -constraints[-1, , drop = FALSE],
+      B = -rhs[-1],
+      Aeq = constraints[1, , drop = FALSE],
+      Beq = rhs[1]
+    )
+    
+    w <- as.numeric(solution$par)
+    return(w)
 }
+  
