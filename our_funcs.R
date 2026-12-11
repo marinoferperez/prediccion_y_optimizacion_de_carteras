@@ -8,16 +8,72 @@
 # Función getpred, llamamos a el método que queramos probar
 getPred <- function(X_train, X_test_past = NULL) {
   
-  getPredARIMA(
-    X_train,
-    X_test_past,
-    metodo_cov = "residuos"
-  )
+
+    getPredARIMA(
+      X_train,
+      X_test_past,
+      metodo_cov = "rendimientos",
+      lambda = 0.97,
+      orden = c(1, 1, 3, 1, 1)
+    )
+
+}
+
+getPredARIMA <- function(X_train,
+                         X_test_past = NULL,
+                         orden = c(1, 1, 2, 1, 1),
+                         metodo_cov = "residuos",   # "residuos" | "rendimientos"
+                         lambda = 0.97,             # NULL = sin EWMA
+                         activos_vol = 4) {
+  
+  activos <- paste0("X", 1:5)
+  
+  # 1-2. Datos de entrenamiento + días de prueba ya conocidos
+  X <- as.matrix(X_train[, activos, drop = FALSE])
+  if (!is.null(X_test_past) && nrow(X_test_past) > 0)
+    X <- rbind(X, as.matrix(X_test_past[, activos, drop = FALSE]))
+  
+  # 3-4. AR por activo: media prevista y residuos
+  mu_hat <- numeric(5)
+  residuos <- matrix(NA_real_, nrow(X), 5, dimnames = list(NULL, activos))
+  for (i in 1:5) {
+    modelo <- stats::arima(X[, i], order = c(orden[i], 0, 0),
+                           include.mean = TRUE, method = "ML")
+    mu_hat[i] <- as.numeric(predict(modelo, n.ahead = 1)$pred[1])
+    residuos[, i] <- as.numeric(residuals(modelo))
+  }
+  names(mu_hat) <- activos
+  
+  # 5. Serie de la que salen varianzas, correlaciones y (si se usa) el EWMA
+  serie <- switch(metodo_cov,
+                  residuos     = residuos,
+                  rendimientos = sweep(X, 2, colMeans(X)),     # rendimientos centrados
+                  stop("metodo_cov debe ser 'residuos' o 'rendimientos'"))
+  
+  # 6. Desviaciones típicas: constantes; EWMA en los activos elegidos
+  sd_hat <- apply(serie, 2, sd)
+  if (!is.null(lambda)) {
+    for (i in activos_vol) {
+      e2 <- serie[, i]^2
+      s2 <- mean(e2)                             # arranque
+      for (t in seq_along(e2))                   # al acabar, s2 = previsión para mañana
+        s2 <- lambda * s2 + (1 - lambda) * e2[t]
+      sd_hat[i] <- sqrt(s2)
+    }
+  }
+  
+  # 7. Covarianza: correlación constante + desviaciones previstas
+  D <- diag(sd_hat)
+  Sigma_hat <- D %*% stats::cor(serie) %*% D
+  Sigma_hat <- (Sigma_hat + t(Sigma_hat)) / 2    # simetría exacta
+  dimnames(Sigma_hat) <- list(activos, activos)
+  
+  list(mu_hat = mu_hat, Sigma_hat = Sigma_hat)
 }
 
 
 # Predicción con un ARIMA(2,0,0) por activo
-getPredARIMA <- function(X_train,
+getPredARIMA_old <- function(X_train,
                          X_test_past = NULL,
                          metodo_cov = "residuos") {
   
