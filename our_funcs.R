@@ -266,6 +266,79 @@ utilidadU_2 <- function(w, mu, Sigma) {
   return(crecimiento - riesgo - concentracion)
 }
 
+#' Combina crecimiento logarítmico aproximado, riesgo y diversificación.
+#' @param w Vector de cinco pesos.
+#' @param mu Vector de cinco medias previstas.
+#' @param Sigma Matriz de covarianzas prevista de 5 × 5.
+#' @return Utilidad a maximizar; -Inf fuera del dominio logarítmico.
+utilidadU_3 <- function(w, mu, Sigma) {
+  eta <- 2
+  lambda <- 0.001
+  
+  m <- sum(w * mu)
+  v <- as.numeric(t(w) %*% Sigma %*% w)
+  
+  if (1 + m <= 0) return(-Inf)
+  
+  crecimiento <- log1p(m)
+  riesgo <- (1 + eta) * v / (2 * (1 + m)^2)
+  concentracion <- lambda * sum((w - 1 / length(w))^2)
+  
+  return(crecimiento - riesgo - concentracion)
+}
+
+utilidadU_4 <- function(w, mu, Sigma) {
+  eta <- 0
+  lambda <- 0.0005
+  
+  m <- sum(w * mu)
+  v <- as.numeric(t(w) %*% Sigma %*% w)
+  
+  if (1 + m <= 0) return(-Inf)
+  
+  crecimiento <- log1p(m) - v / (2 * (1 + m)^2)
+  riesgo <- eta * v / 2
+  concentracion <- lambda * sum((w - 1 / length(w))^2)
+  
+  return(crecimiento - riesgo - concentracion)
+}
+
+#' Combina crecimiento logarítmico y dos formas de diversificación.
+#' @param w Vector de cinco pesos.
+#' @param mu Vector de cinco medias previstas.
+#' @param Sigma Matriz de covarianzas prevista de 5 × 5.
+#' @return Utilidad que se busca maximizar.
+utilidadU_5 <- function(w, mu, Sigma) {
+  alpha <- 0.25
+  lambda <- 0.001
+  tau <- 0.0004
+  epsilon <- 0.0001
+  
+  m <- sum(w * mu)
+  v <- as.numeric(t(w) %*% Sigma %*% w)
+  
+  if (1 + m <= 0) return(-Inf)
+  
+  crecimiento <- log1p(m) - v / (2 * (1 + m)^2)
+  
+  # Penalización cuadrática
+  concentracion <- sum((w - 1 / length(w))^2)
+  
+  # Entropía con extensión lineal cerca de cero
+  h <- numeric(length(w))
+  normales <- w >= epsilon
+  
+  h[normales] <- -w[normales] * log(w[normales])
+  h[!normales] <- -epsilon * log(epsilon) +
+    (-log(epsilon) - 1) * (w[!normales] - epsilon)
+  
+  return(
+    crecimiento -
+      (1 - alpha) * lambda * concentracion +
+      alpha * tau * sum(h)
+  )
+}
+
 #' Plantilla del optimizador de rentabilidad. Sustituid los pesos iguales por vuestra solución. Debe usar utilidadU.
 #' @param mu Vector de cinco medias previstas.
 #' @param Sigma Matriz de covarianzas prevista de 5 × 5.
@@ -290,7 +363,7 @@ getAlphaU <- function(mu, Sigma) {
     
     solution <- NlcOptim::solnl(
       X = getAlphaEqual(mu, Sigma),
-      objfun = function(w) -utilidadU_1(w, mu, Sigma),
+      objfun = function(w) -utilidadU_5(w, mu, Sigma),
       A = -constraints[-1, , drop = FALSE],
       B = -rhs[-1],
       Aeq = constraints[1, , drop = FALSE],
