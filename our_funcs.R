@@ -7,16 +7,18 @@
 
 # Función getpred, llamamos a el método que queramos probar
 getPred <- function(X_train, X_test_past = NULL) {
+  # antes de mis modificaciones MARINO 14-12-26, los parametros eran
+  # rendimientos, activos_vol = 4, lambda = 0-97
   
-
-    getPredARIMA(
-      X_train,
-      X_test_past,
-      metodo_cov = "rendimientos",
-      lambda = 0.97,
-      orden = c(1, 1, 3, 1, 1)
-    )
-
+  getPredARIMA(
+    X_train,
+    X_test_past,
+    metodo_cov = "residuos",
+    lambda = 0.99,
+    orden = c(1, 1, 3, 1, 1),
+    activos_vol = 3
+  )
+  
 }
 
 getPredARIMA <- function(X_train,
@@ -272,7 +274,7 @@ utilidadU_2 <- function(w, mu, Sigma) {
 #' @param Sigma Matriz de covarianzas prevista de 5 × 5.
 #' @return Utilidad a maximizar; -Inf fuera del dominio logarítmico.
 utilidadU_3 <- function(w, mu, Sigma) {
-  eta <- 2
+  eta <- 1.5
   lambda <- 0.001
   
   m <- sum(w * mu)
@@ -363,7 +365,7 @@ getAlphaU <- function(mu, Sigma) {
     
     solution <- NlcOptim::solnl(
       X = getAlphaEqual(mu, Sigma),
-      objfun = function(w) -utilidadU_5(w, mu, Sigma),
+      objfun = function(w) -utilidadU_3(w, mu, Sigma),
       A = -constraints[-1, , drop = FALSE],
       B = -rhs[-1],
       Aeq = constraints[1, , drop = FALSE],
