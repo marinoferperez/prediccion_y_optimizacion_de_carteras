@@ -341,6 +341,40 @@ utilidadU_5 <- function(w, mu, Sigma) {
   )
 }
 
+#' Adapta la penalización del riesgo al atractivo previsto de los activos.
+#' @param w Vector de cinco pesos.
+#' @param mu Vector de cinco medias previstas.
+#' @param Sigma Matriz de covarianzas prevista de 5 × 5.
+#' @return Utilidad a maximizar; -Inf fuera del dominio logarítmico.
+utilidadU_adaptativa <- function(w, mu, Sigma) {
+  # Parámetros del criterio
+  gamma_min <- 2.5
+  gamma_max <- 30
+  q0 <- 0.3
+  lambda <- 0.001
+  
+  # Atractivo previsto: se calcula sin depender de w
+  volatilidades <- sqrt(pmax(diag(Sigma), 1e-12))
+  q <- max(pmax(mu, 0) / volatilidades)
+  
+  # Señal débil: gamma se acerca a gamma_max
+  # Señal fuerte: gamma se acerca a gamma_min
+  gamma <- gamma_min +
+    (gamma_max - gamma_min) / (1 + (q / q0)^2)
+  
+  # Rendimiento y varianza de la cartera
+  m <- sum(w * mu)
+  v <- as.numeric(t(w) %*% Sigma %*% w)
+  
+  if (1 + m <= 0) return(-Inf)
+  
+  crecimiento <- log1p(m)
+  riesgo <- gamma * v / (2 * (1 + m)^2)
+  concentracion <- lambda * sum((w - 1 / length(w))^2)
+  
+  return(crecimiento - riesgo - concentracion)
+}
+
 #' Plantilla del optimizador de rentabilidad. Sustituid los pesos iguales por vuestra solución. Debe usar utilidadU.
 #' @param mu Vector de cinco medias previstas.
 #' @param Sigma Matriz de covarianzas prevista de 5 × 5.
@@ -365,7 +399,7 @@ getAlphaU <- function(mu, Sigma) {
     
     solution <- NlcOptim::solnl(
       X = getAlphaEqual(mu, Sigma),
-      objfun = function(w) -utilidadU_3(w, mu, Sigma),
+      objfun = function(w) -utilidadU_adaptativa(w, mu, Sigma),
       A = -constraints[-1, , drop = FALSE],
       B = -rhs[-1],
       Aeq = constraints[1, , drop = FALSE],
