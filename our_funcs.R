@@ -14,9 +14,9 @@ getPred <- function(X_train, X_test_past = NULL) {
     X_train,
     X_test_past,
     metodo_cov = "residuos",
-    lambda = 0.99,
+    lambda = 0.97,
     orden = c(1, 1, 3, 1, 1),
-    activos_vol = 3
+    activos_vol = 4
   )
   
 }
@@ -375,6 +375,24 @@ utilidadU_adaptativa <- function(w, mu, Sigma) {
   return(crecimiento - riesgo - concentracion)
 }
 
+utilidadU <- function(w, mu, Sigma) {
+  # Parámetros del criterio
+  lambda <- 0.001
+  gamma <- 16.5
+  
+  # Rendimiento y varianza de la cartera
+  m <- sum(w * mu)
+  v <- as.numeric(t(w) %*% Sigma %*% w)
+  
+  if (1 + m <= 0) return(-Inf)
+  
+  crecimiento <- log1p(m)
+  riesgo <- gamma * v / (2 * (1 + m)^2)
+  concentracion <- lambda * sum((w - 1 / length(w))^2)
+  
+  return(crecimiento - riesgo - concentracion)
+}
+
 #' Plantilla del optimizador de rentabilidad. Sustituid los pesos iguales por vuestra solución. Debe usar utilidadU.
 #' @param mu Vector de cinco medias previstas.
 #' @param Sigma Matriz de covarianzas prevista de 5 × 5.
@@ -399,7 +417,7 @@ getAlphaU <- function(mu, Sigma) {
     
     solution <- NlcOptim::solnl(
       X = getAlphaEqual(mu, Sigma),
-      objfun = function(w) -utilidadU_adaptativa(w, mu, Sigma),
+      objfun = function(w) -utilidadU(w, mu, Sigma),
       A = -constraints[-1, , drop = FALSE],
       B = -rhs[-1],
       Aeq = constraints[1, , drop = FALSE],
