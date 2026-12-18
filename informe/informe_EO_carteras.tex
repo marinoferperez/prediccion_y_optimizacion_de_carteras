@@ -1,0 +1,339 @@
+\documentclass[10pt,a4paper]{article}
+
+% --------------------------------------------------
+% Paquetes
+% --------------------------------------------------
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[spanish,es-tabla]{babel}
+\usepackage{lmodern}
+\usepackage{microtype}
+
+% Matemáticas
+\usepackage{amsmath,amssymb}
+
+% Formato de página
+\usepackage[a4paper,margin=1.8cm]{geometry}
+\usepackage{titlesec}
+\usepackage{enumitem}
+
+% Figuras y tablas
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{float}
+\usepackage{subcaption}
+\usepackage{caption}
+
+% Enlaces
+\usepackage[hidelinks]{hyperref}
+
+% --------------------------------------------------
+% Configuración del documento
+% --------------------------------------------------
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{4pt}
+
+\linespread{1.02}
+
+% Espaciado de secciones
+\titlespacing*{\section}{0pt}{10pt}{4pt}
+\titlespacing*{\subsection}{0pt}{7pt}{3pt}
+
+\titleformat{\section}
+    {\large\bfseries}{\thesection.}{0.5em}{}
+
+\titleformat{\subsection}
+    {\normalsize\bfseries}{\thesubsection.}{0.5em}{}
+
+% Listas compactas
+\setlist{nosep}
+
+% Figuras y tablas compactas
+\captionsetup{font=small,labelfont=bf,skip=4pt}
+
+\setlength{\textfloatsep}{8pt}
+\setlength{\floatsep}{8pt}
+\setlength{\intextsep}{8pt}
+
+% Numeración de páginas
+\pagestyle{plain}
+
+% --------------------------------------------------
+% Documento
+% --------------------------------------------------
+
+\begin{document}
+
+% Cabecera sin portada
+\begin{center}
+
+    {\LARGE\bfseries Predicción y optimización de carteras}
+
+    \vspace{4pt}
+
+    {\normalsize Estadística y Optimización
+    -- Curso 2026--2027 -- MCD}
+
+    \vspace{6pt}
+
+    {\small
+    Yeray Antón Juárez \quad -- \quad
+    Pau Bover Femenias\\
+    Marino Fernández Pérez \quad -- \quad
+    Francesc Oliver Catany
+    }
+
+\end{center}
+
+\vspace{2pt}
+\hrule
+\vspace{4pt}
+
+% --------------------------------------------------
+\section{Introducción}
+
+El objetivo del proyecto es diseñar una estrategia de inversión
+sobre cinco activos mediante la predicción de sus rendimientos
+diarios y la optimización de los pesos de la cartera. Para ello,
+estimamos el vector de rendimientos esperados y la matriz de
+covarianzas del siguiente día, comunes a los tres criterios
+considerados: media-varianza (MV), utilidad logarítmica
+penalizada (LOG) y rentabilidad acumulada (RENT).
+
+\section{Análisis exploratorio}
+
+El análisis exploratorio se realizó sobre las primeras 258
+observaciones, reservando las 120 restantes para la validación.
+Las funciones de autocorrelación (ACF) y autocorrelación parcial
+(PACF) muestran dependencia temporal en los cinco activos,
+principalmente en el primer retardo, con una estructura más
+compleja en X3.
+
+X4 destaca por su elevada volatilidad diaria (4,74\,\%),
+mientras que X5 presenta la menor (0,945\,\%). Además, X3
+muestra autocorrelación en sus rendimientos al cuadrado,
+lo que sugiere una posible variación temporal de su volatilidad.
+Las diferencias de correlación entre activos ponen de manifiesto
+la importancia de considerar conjuntamente sus riesgos.
+
+\section{Modelo de predicción}
+
+\subsection{Estimación de los rendimientos esperados}
+
+Ajustamos un modelo ARIMA independiente para cada activo
+mediante máxima verosimilitud. A partir del análisis de las
+ACF y PACF seleccionamos modelos ARIMA$(1,0,0)$ para X1,
+X2, X4 y X5. Para X3 evaluamos órdenes superiores debido
+a su estructura temporal más compleja. Finalmente, elegimos
+ARIMA$(3,0,0)$ frente a ARIMA$(2,0,0)$, al observar una
+reducción del error predictivo y mejoras en las carteras
+durante los experimentos de validación.
+
+Los modelos se reajustan diariamente incorporando las nuevas
+observaciones disponibles, sin utilizar información futura.
+
+\subsection{Estimación de la matriz de covarianzas}
+
+Evaluamos dos alternativas para estimar el riesgo: los
+rendimientos históricos, que reflejan la variabilidad total
+de los activos, y los residuos de ARIMA, que representan
+la parte no explicada por el modelo predictivo. Seleccionamos
+los residuos por su relación directa con la incertidumbre
+de las predicciones a un día.
+
+La dependencia temporal observada en los rendimientos al
+cuadrado de X3 motiva la estimación dinámica de su volatilidad
+mediante EWMA (media móvil ponderada exponencialmente).
+La varianza prevista se actualiza según:
+\[
+\hat{\sigma}_{3,t+1}^{2}
+=\lambda\hat{\sigma}_{3,t}^{2}
++(1-\lambda)\varepsilon_{3,t}^{2},
+\]
+donde $\varepsilon_{3,t}$ es el residuo del modelo de X3.
+El parámetro $\lambda$ determina el peso de la estimación
+anterior frente a la nueva observación. Valores cercanos a uno
+producen estimaciones más estables, mientras que valores menores
+permiten responder con mayor rapidez a los cambios de volatilidad.
+Utilizamos $\lambda=0.99$ para adaptar la estimación de forma
+gradual. Para los demás activos empleamos la desviación típica
+histórica de sus residuos.
+
+Reconstruimos la matriz de covarianzas mediante
+$\hat{\Sigma}=DRD$, donde $D$ es la matriz diagonal de
+desviaciones típicas previstas y $R$ la matriz de correlaciones
+históricas de los residuos. Esta construcción combina las
+volatilidades individuales con la dependencia entre activos
+y garantiza una matriz simétrica y semidefinida positiva,
+siempre que las estimaciones estén bien definidas.
+
+\section{Optimización de carteras}
+
+En cada fecha buscamos el vector de pesos $w$ que maximiza
+la utilidad correspondiente. A partir de las predicciones
+$\hat{\mu}$ y $\hat{\Sigma}$, definimos la rentabilidad
+esperada y la varianza de la cartera como:
+\[
+m(w)=w^\top\hat{\mu},\qquad v(w)=w^\top\hat{\Sigma}w.
+\]
+
+Los tres criterios están sujetos a las mismas restricciones:
+\[
+\sum_{i=1}^{5}w_i=1,\qquad w_i\geq 0,\quad i=1,\ldots,5.
+\]
+Estas condiciones garantizan que se invierte la totalidad
+del capital disponible, sin posiciones cortas ni
+apalancamiento.
+
+Resolvemos los tres problemas mediante la función
+\texttt{solnl} del paquete \texttt{NlcOptim}, basada en
+programación cuadrática secuencial (SQP). El algoritmo
+parte de una cartera equiponderada ($w_i=0.2$) y minimiza
+el negativo de cada utilidad. En cada iteración resuelve
+un subproblema cuadrático para determinar cómo actualizar
+los pesos teniendo en cuenta las restricciones. Su capacidad
+para tratar funciones no lineales con restricciones permite
+emplear un mismo procedimiento para los tres criterios.
+
+\subsection{Utilidad media-varianza (MV)}
+
+La función \texttt{Umv} busca un equilibrio entre la
+rentabilidad esperada y el riesgo de la cartera:
+\[
+U_{\mathrm{MV}}(w)=m(w)-\frac{\gamma}{2}v(w),
+\qquad \gamma=30.
+\]
+El primer término favorece las carteras con mayor rendimiento
+esperado, mientras que el segundo penaliza su variabilidad,
+incluyendo las covarianzas entre activos.
+
+La matriz hessiana de la función objetivo a minimizar es
+\[
+\nabla^2(-U_{\mathrm{MV}}(w))=\gamma\hat{\Sigma}\succeq 0.
+\]
+Como $\hat{\Sigma}$ es semidefinida positiva y las restricciones
+definen un conjunto factible convexo, cualquier mínimo local
+es también global. Si $\hat{\Sigma}$ es definida positiva,
+el óptimo es además único. Esta propiedad permite buscar
+el óptimo global desde una única cartera inicial, sin
+necesidad de explorar distintos puntos de partida.
+
+\subsection{Utilidad logarítmica penalizada (LOG)}
+
+En la función \texttt{Ulog} aplicamos una transformación
+logarítmica a la rentabilidad esperada y ajustamos la
+penalización de la varianza en función de dicha rentabilidad:
+\[
+U_{\mathrm{LOG}}(w)=
+\log(1+m(w))-\frac{\gamma}{2}
+\frac{v(w)}{(1+m(w))^2},
+\qquad \gamma=30.
+\]
+Para garantizar que la expresión está definida, asignamos una
+utilidad de $-\infty$ cuando $1+m(w)\leq 0$.
+
+La presencia del logaritmo y del término fraccionario hace
+que el problema sea más complejo que MV. La función objetivo
+ya no es cuadrática y su convexidad no se deduce directamente
+de las propiedades de $\hat{\Sigma}$. Aunque SQP permite
+abordar este problema no lineal, no podemos justificar la
+optimalidad global mediante el mismo argumento utilizado
+en MV.
+
+\subsection{Utilidad adaptativa para la estrategia de rentabilidad (RENT)}
+
+Proponemos una utilidad propia orientada al crecimiento
+acumulado del capital, adaptando la penalización del riesgo
+a las oportunidades de inversión de cada día:
+\[
+U(w)=m(w)-\frac{v(w)}{2}-
+      \bigl(\gamma(q)-1\bigr)D_2(w).
+\]
+
+\paragraph{Rendimiento y riesgo.}
+El término $m(w)$ favorece las carteras con mayor rendimiento
+esperado y $v(w)/2$ establece una penalización base por la
+variabilidad total. Como la varianza trata por igual las
+desviaciones positivas y negativas respecto a la media,
+incorporamos una penalización adicional por pérdidas mediante
+el segundo momento parcial inferior respecto a cero:
+\[
+D_2(w)=\mathbb E[(\max\{-R_w,0\})^2],
+\]
+donde $R_w$ es el rendimiento de la cartera. Este término
+recoge tanto la probabilidad como la magnitud de las pérdidas
+y penaliza especialmente las caídas de mayor tamaño.
+
+Bajo la aproximación $R_w\sim\mathcal N(m,v)$, con
+$m=m(w)$ y $v=v(w)>0$, obtenemos:
+\[
+D_2(w)=(v+m^2)\Phi(-z)-m\sqrt{v}\,\phi(z),
+\qquad z=\frac{m}{\sqrt{v}},
+\]
+donde $\Phi$ y $\phi$ son la función de distribución y la
+densidad de la normal estándar. Si $v=0$, utilizamos
+$D_2(w)=(\max\{-m,0\})^2$. Cuando $m=0$, por simetría,
+$D_2(w)=v/2$ y la penalización total se reduce a
+$\gamma(q)v/2$, como en una utilidad media-varianza
+con aversión al riesgo $\gamma(q)$.
+
+\paragraph{Penalización adaptativa.}
+Para cada activo calculamos una señal que relaciona su
+rendimiento esperado positivo con su volatilidad prevista:
+\[
+s_i=\frac{\max(\hat\mu_i,0)}
+          {\sqrt{\max(\hat\Sigma_{ii},10^{-12})}}.
+\]
+La señal global $q=(s_{(1)}+s_{(2)})/2$ es la media de
+las dos mayores señales, reduciendo la influencia de una
+previsión individual excepcional. Ajustamos la aversión al
+riesgo mediante:
+\[
+\gamma(q)=2+\frac{28}{1+(q/0.50)^2}.
+\]
+Con $q=0$, obtenemos $\gamma=30$; con $q=0.50$,
+$\gamma=16$; y para señales muy elevadas, $\gamma$
+se aproxima a $2$. Así, ante oportunidades favorables
+reducimos la penalización adicional por pérdidas,
+mientras que ante señales débiles adoptamos una estrategia
+más conservadora. La penalización base $v(w)/2$ permanece
+inalterada.
+
+\paragraph{Optimización.}
+La función \texttt{utilidadU} asigna una utilidad de
+$-\infty$ cuando $m(w)\leq -1$. El parámetro $\gamma(q)$
+es constante durante cada optimización, ya que depende
+únicamente de las predicciones. Bajo el modelo normal
+conjunto de los rendimientos, $D_2(w)$ es convexa por ser
+la esperanza de una función convexa de los pesos.
+Como $\gamma(q)-1>0$ y $v(w)$ también es convexa,
+la función a minimizar es convexa en su dominio.
+Por tanto, se aplica la misma justificación de
+optimalidad global que en MV.
+
+\section{Validación y resultados}
+
+% Completar con los resultados definitivos.
+% Describir la validación cronológica de un día por delante.
+% Comparar los modelos relevantes y justificar la configuración final
+% (incluidos los residuos y lambda = 0.99 en X3).
+% Incorporar una tabla compacta de resultados y figuras justificativas.
+
+\section{Conclusiones}
+
+% Texto provisional: completar con los resultados cuantitativos definitivos.
+La metodología combina modelos autorregresivos para estimar
+los rendimientos esperados y una estimación dinámica de la
+volatilidad de X3 para caracterizar el riesgo. Los tres
+criterios comparten las mismas predicciones y restricciones,
+pero responden a objetivos diferentes. En particular, la
+utilidad propuesta para RENT permite adaptar la aversión al
+riesgo a las oportunidades de inversión y penalizar de forma
+específica las pérdidas previstas. La selección de la
+configuración final debe valorarse a partir de los resultados
+de validación, teniendo en cuenta que estos no garantizan
+su generalización a nuevas observaciones.
+
+\end{document}
