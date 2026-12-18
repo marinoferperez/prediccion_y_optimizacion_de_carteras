@@ -4,3 +4,42 @@
 .Ruserdata
 .pdf
 *.Rproj
+
+# ==========================
+# LaTeX
+# ==========================
+*.aux
+*.log
+*.out
+*.toc
+*.lof
+*.lot
+*.fls
+*.fdb_latexmk
+*.synctex
+*.synctex.gz
+*.bbl
+*.blg
+*.bcf
+*.run.xml
+*.nav
+*.snm
+*.dvi
+*.xdv
+
+
+# ==========================
+# Editores
+# ==========================
+.vscode/
+.idea/
+*.swp
+*.bak
+*~
+
+# ==========================
+# Sistema operativo
+# ==========================
+.DS_Store
+Thumbs.db
+desktop.ini
