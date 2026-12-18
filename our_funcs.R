@@ -274,7 +274,7 @@ utilidadU_2 <- function(w, mu, Sigma) {
 #' @param Sigma Matriz de covarianzas prevista de 5 × 5.
 #' @return Utilidad a maximizar; -Inf fuera del dominio logarítmico.
 utilidadU_3 <- function(w, mu, Sigma) {
-  eta <- 1.5
+  eta <- 16
   lambda <- 0.001
   
   m <- sum(w * mu)
@@ -347,32 +347,29 @@ utilidadU_5 <- function(w, mu, Sigma) {
 #' @param Sigma Matriz de covarianzas prevista de 5 × 5.
 #' @return Utilidad a maximizar; -Inf fuera del dominio logarítmico.
 utilidadU_adaptativa <- function(w, mu, Sigma) {
-  # Parámetros del criterio
-  gamma_min <- 2.5
+  gamma_min <- 2
   gamma_max <- 30
-  q0 <- 0.3
-  lambda <- 0.001
+  q0 <- 0.50
   
-  # Atractivo previsto: se calcula sin depender de w
   volatilidades <- sqrt(pmax(diag(Sigma), 1e-12))
-  q <- max(pmax(mu, 0) / volatilidades)
+  senales <- pmax(mu, 0) / volatilidades
+  q <- mean(head(sort(senales, decreasing = TRUE), 2))
+  gamma <- gamma_min + (gamma_max - gamma_min) / (1 + (q / q0)^2)
   
-  # Señal débil: gamma se acerca a gamma_max
-  # Señal fuerte: gamma se acerca a gamma_min
-  gamma <- gamma_min +
-    (gamma_max - gamma_min) / (1 + (q / q0)^2)
-  
-  # Rendimiento y varianza de la cartera
   m <- sum(w * mu)
-  v <- as.numeric(t(w) %*% Sigma %*% w)
+  if (m <= -1) return(-Inf)
   
-  if (1 + m <= 0) return(-Inf)
+  v <- max(0, as.numeric(crossprod(w, Sigma %*% w)))
+  desviacion <- sqrt(v)
   
-  crecimiento <- log1p(m)
-  riesgo <- gamma * v / (2 * (1 + m)^2)
-  concentracion <- lambda * sum((w - 1 / length(w))^2)
+  if (desviacion > 0) {
+    z <- m / desviacion
+    semi <- max(0, (v + m^2) * pnorm(-z) - m * desviacion * dnorm(z))
+  } else {
+    semi <- max(-m, 0)^2
+  }
   
-  return(crecimiento - riesgo - concentracion)
+  m - v / 2 - (gamma - 1) * semi
 }
 
 utilidadU <- function(w, mu, Sigma) {
