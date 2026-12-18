@@ -14,9 +14,9 @@ getPred <- function(X_train, X_test_past = NULL) {
     X_train,
     X_test_past,
     metodo_cov = "residuos",
-    lambda = 0.97,
+    lambda = 0.99,
     orden = c(1, 1, 3, 1, 1),
-    activos_vol = 4
+    activos_vol = 3
   )
   
 }
@@ -225,169 +225,46 @@ getAlphaLog <- function(mu, Sigma) {
 
 # Inciso 3: ejemplo de utilidad elegida por el equipo.
 
-#' Combina crecimiento logarítmico aproximado, riesgo y diversificación.
+#' Calcula la utilidad de la cartera con una penalización adaptativa del riesgo.
 #' @param w Vector de cinco pesos.
-#' @param mu Vector de cinco medias previstas.
+#' @param mu Vector de cinco rendimientos medios previstos.
 #' @param Sigma Matriz de covarianzas prevista de 5 × 5.
-#' @return Valor escalar de utilidad que se busca maximizar.
-utilidadU_1<- function(w, mu, Sigma) {
-  # Parámetros del criterio
-  eta <- 1.5
-  lambda <- 0.001
-  
-  # Rendimiento esperado y varianza de la cartera
-  m <- sum(w * mu)
-  v <- as.numeric(t(w) %*% Sigma %*% w)
-  # Aproximación del crecimiento logarítmico
-  crecimiento <- m - (m^2 + v) / 2
-  # Penalización adicional del riesgo
-  riesgo <- eta * v / 2
-  # Penalización por alejarse del reparto uniforme
-  concentracion <- lambda * sum((w - 1 / length(w))^2)
-  
-  return(crecimiento - riesgo - concentracion)
-}
-
-
-#' Combina crecimiento aproximado, riesgo y penalización de pesos extremos.
-#' @param w Vector de cinco pesos.
-#' @param mu Vector de cinco medias previstas.
-#' @param Sigma Matriz de covarianzas prevista de 5 × 5.
-#' @return Utilidad que se busca maximizar.
-utilidadU_2 <- function(w, mu, Sigma) {
-  eta <- 3
-  lambda <- 0.001
-  
-  m <- sum(w * mu)
-  v <- as.numeric(t(w) %*% Sigma %*% w)
-  
-  crecimiento <- m - (m^2 + v) / 2
-  riesgo <- eta * v / 2
-  concentracion <- lambda * sum(w^4)
-  
-  return(crecimiento - riesgo - concentracion)
-}
-
-#' Combina crecimiento logarítmico aproximado, riesgo y diversificación.
-#' @param w Vector de cinco pesos.
-#' @param mu Vector de cinco medias previstas.
-#' @param Sigma Matriz de covarianzas prevista de 5 × 5.
-#' @return Utilidad a maximizar; -Inf fuera del dominio logarítmico.
-utilidadU_3 <- function(w, mu, Sigma) {
-  eta <- 16
-  lambda <- 0.001
-  
-  m <- sum(w * mu)
-  v <- as.numeric(t(w) %*% Sigma %*% w)
-  
-  if (1 + m <= 0) return(-Inf)
-  
-  crecimiento <- log1p(m)
-  riesgo <- (1 + eta) * v / (2 * (1 + m)^2)
-  concentracion <- lambda * sum((w - 1 / length(w))^2)
-  
-  return(crecimiento - riesgo - concentracion)
-}
-
-utilidadU_4 <- function(w, mu, Sigma) {
-  eta <- 0
-  lambda <- 0.0005
-  
-  m <- sum(w * mu)
-  v <- as.numeric(t(w) %*% Sigma %*% w)
-  
-  if (1 + m <= 0) return(-Inf)
-  
-  crecimiento <- log1p(m) - v / (2 * (1 + m)^2)
-  riesgo <- eta * v / 2
-  concentracion <- lambda * sum((w - 1 / length(w))^2)
-  
-  return(crecimiento - riesgo - concentracion)
-}
-
-#' Combina crecimiento logarítmico y dos formas de diversificación.
-#' @param w Vector de cinco pesos.
-#' @param mu Vector de cinco medias previstas.
-#' @param Sigma Matriz de covarianzas prevista de 5 × 5.
-#' @return Utilidad que se busca maximizar.
-utilidadU_5 <- function(w, mu, Sigma) {
-  alpha <- 0.25
-  lambda <- 0.001
-  tau <- 0.0004
-  epsilon <- 0.0001
-  
-  m <- sum(w * mu)
-  v <- as.numeric(t(w) %*% Sigma %*% w)
-  
-  if (1 + m <= 0) return(-Inf)
-  
-  crecimiento <- log1p(m) - v / (2 * (1 + m)^2)
-  
-  # Penalización cuadrática
-  concentracion <- sum((w - 1 / length(w))^2)
-  
-  # Entropía con extensión lineal cerca de cero
-  h <- numeric(length(w))
-  normales <- w >= epsilon
-  
-  h[normales] <- -w[normales] * log(w[normales])
-  h[!normales] <- -epsilon * log(epsilon) +
-    (-log(epsilon) - 1) * (w[!normales] - epsilon)
-  
-  return(
-    crecimiento -
-      (1 - alpha) * lambda * concentracion +
-      alpha * tau * sum(h)
-  )
-}
-
-#' Adapta la penalización del riesgo al atractivo previsto de los activos.
-#' @param w Vector de cinco pesos.
-#' @param mu Vector de cinco medias previstas.
-#' @param Sigma Matriz de covarianzas prevista de 5 × 5.
-#' @return Utilidad a maximizar; -Inf fuera del dominio logarítmico.
-utilidadU_adaptativa <- function(w, mu, Sigma) {
+#' @return Utilidad a maximizar. Devuelve -Inf si el rendimiento previsto
+#'   de la cartera es del -100 % o inferior.
+utilidadU <- function(w, mu, Sigma) {
   gamma_min <- 2
   gamma_max <- 30
   q0 <- 0.50
   
+  # La media de las dos mejores señales determina la aversión al riesgo.
   volatilidades <- sqrt(pmax(diag(Sigma), 1e-12))
   senales <- pmax(mu, 0) / volatilidades
   q <- mean(head(sort(senales, decreasing = TRUE), 2))
   gamma <- gamma_min + (gamma_max - gamma_min) / (1 + (q / q0)^2)
   
-  m <- sum(w * mu)
-  if (m <= -1) return(-Inf)
+  # Crecimiento: rendimiento medio previsto de la cartera.
+  crecimiento <- sum(w * mu)
+  if (crecimiento <= -1) return(-Inf)
   
-  v <- max(0, as.numeric(crossprod(w, Sigma %*% w)))
-  desviacion <- sqrt(v)
+  varianza <- max(0, as.numeric(crossprod(w, Sigma %*% w)))
+  desviacion <- sqrt(varianza)
   
+  # Segundo momento de las pérdidas respecto a cero, bajo normalidad.
   if (desviacion > 0) {
-    z <- m / desviacion
-    semi <- max(0, (v + m^2) * pnorm(-z) - m * desviacion * dnorm(z))
+    z <- crecimiento / desviacion
+    semivarianza <- max(
+      0,
+      (varianza + crecimiento^2) * pnorm(-z) -
+        crecimiento * desviacion * dnorm(z)
+    )
   } else {
-    semi <- max(-m, 0)^2
+    semivarianza <- max(-crecimiento, 0)^2
   }
   
-  m - v / 2 - (gamma - 1) * semi
-}
-
-utilidadU <- function(w, mu, Sigma) {
-  # Parámetros del criterio
-  lambda <- 0.001
-  gamma <- 16.5
+  # Riesgo: mitad de la varianza más una penalización por pérdidas previstas.
+  riesgo <- varianza / 2 + (gamma - 1) * semivarianza
   
-  # Rendimiento y varianza de la cartera
-  m <- sum(w * mu)
-  v <- as.numeric(t(w) %*% Sigma %*% w)
-  
-  if (1 + m <= 0) return(-Inf)
-  
-  crecimiento <- log1p(m)
-  riesgo <- gamma * v / (2 * (1 + m)^2)
-  concentracion <- lambda * sum((w - 1 / length(w))^2)
-  
-  return(crecimiento - riesgo - concentracion)
+  crecimiento - riesgo
 }
 
 #' Plantilla del optimizador de rentabilidad. Sustituid los pesos iguales por vuestra solución. Debe usar utilidadU.
