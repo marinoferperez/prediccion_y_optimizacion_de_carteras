@@ -13,12 +13,60 @@ getPred <- function(X_train, X_test_past = NULL) {
   getPredARIMA(
     X_train,
     X_test_past,
-    metodo_cov = "residuos",
-    lambda = 0.99,
-    orden = c(1, 1, 3, 1, 1),
+    metodo_cov  = "residuos",
+    lambda      = 0.99,
+    orden       = c(1, 1, 3, 1, 1),
     activos_vol = 3
   )
+}
+
+ajustar_ar_seguro <- function(x, p) {
+  p <- as.integer(p)
+  info <- list(metodo = sprintf("ML_AR%d", p), fallback = FALSE, conv_code = 0L)
   
+  fit <- tryCatch(
+    suppressWarnings(
+      stats::arima(x, order = c(p, 0L, 0L), include.mean = TRUE, method = "ML")
+    ),
+    error = function(e) NULL
+  )
+  if (!is.null(fit)) {
+    info$conv_code <- if (!is.null(fit$code)) as.integer(fit$code) else 0L
+    return(list(fit = fit, info = info))
+  }
+  
+  # 1er reintento: mismo orden AR(p) por CSS-ML
+  info$fallback <- TRUE
+  info$metodo   <- sprintf("CSSML_AR%d", p)
+  fit <- tryCatch(
+    suppressWarnings(
+      stats::arima(x, order = c(p, 0L, 0L), include.mean = TRUE, method = "CSS-ML")
+    ),
+    error = function(e) NULL
+  )
+  if (!is.null(fit)) {
+    info$conv_code <- if (!is.null(fit$code)) as.integer(fit$code) else 0L
+    return(list(fit = fit, info = info))
+  }
+  
+  # 2o reintento: bajar solo 1 orden si p > 1 (nunca saltar directo a AR(1))
+  if (p > 1L) {
+    info$metodo <- sprintf("CSSML_AR%d", p - 1L)
+    fit <- tryCatch(
+      suppressWarnings(
+        stats::arima(x, order = c(p - 1L, 0L, 0L), include.mean = TRUE, method = "CSS-ML")
+      ),
+      error = function(e) NULL
+    )
+    if (!is.null(fit)) {
+      info$conv_code <- if (!is.null(fit$code)) as.integer(fit$code) else 0L
+      return(list(fit = fit, info = info))
+    }
+  }
+  
+  info$conv_code <- -1L
+  info$metodo    <- "MEDIA_HIST"
+  list(fit = NULL, info = info)
 }
 
 getPredARIMA <- function(X_train,
@@ -29,48 +77,88 @@ getPredARIMA <- function(X_train,
                          activos_vol = 4) {
   
   activos <- paste0("X", 1:5)
+  orden <- as.integer(orden)
+  stopifnot(length(orden) == 5L, all(orden >= 0L))
   
   # 1-2. Datos de entrenamiento + días de prueba ya conocidos
   X <- as.matrix(X_train[, activos, drop = FALSE])
-  if (!is.null(X_test_past) && nrow(X_test_past) > 0)
+  if (!is.null(X_test_past) && nrow(X_test_past) > 0L) {
     X <- rbind(X, as.matrix(X_test_past[, activos, drop = FALSE]))
+  }
   
-  # 3-4. AR por activo: media prevista y residuos
-  mu_hat <- numeric(5)
-  residuos <- matrix(NA_real_, nrow(X), 5, dimnames = list(NULL, activos))
-  for (i in 1:5) {
-    modelo <- stats::arima(X[, i], order = c(orden[i], 0, 0),
-                           include.mean = TRUE, method = "ML")
-    mu_hat[i] <- as.numeric(predict(modelo, n.ahead = 1)$pred[1])
-    residuos[, i] <- as.numeric(residuals(modelo))
+  # 3-4. AR por activo: media prevista, residuos y trazabilidad de fallbacks
+  mu_hat     <- numeric(5L)
+  residuos   <- matrix(NA_real_, nrow(X), 5L, dimnames = list(NULL, activos))
+  fallbacks  <- logical(5L)
+  conv_codes <- integer(5L)
+  metodos    <- character(5L)
+  
+  for (i in seq_len(5L)) {
+    serie_i <- as.numeric(X[, i])
+    res_fit <- ajustar_ar_seguro(serie_i, orden[i])
+    
+    fallbacks[i]  <- isTRUE(res_fit$info$fallback)
+    conv_codes[i] <- res_fit$info$conv_code
+    metodos[i]    <- res_fit$info$metodo
+    
+    if (!is.null(res_fit$fit)) {
+      mu_hat[i] <- as.numeric(stats::predict(res_fit$fit, n.ahead = 1)$pred[1])
+      r_i <- as.numeric(stats::residuals(res_fit$fit))
+      r_i[!is.finite(r_i)] <- NA_real_
+      residuos[, i] <- r_i
+    } else {
+      mu_hat[i] <- mean(serie_i, na.rm = TRUE)
+      residuos[, i] <- serie_i - mu_hat[i]
+    }
   }
   names(mu_hat) <- activos
   
   # 5. Serie de la que salen varianzas, correlaciones y (si se usa) el EWMA
-  serie <- switch(metodo_cov,
-                  residuos     = residuos,
-                  rendimientos = sweep(X, 2, colMeans(X)),     # rendimientos centrados
-                  stop("metodo_cov debe ser 'residuos' o 'rendimientos'"))
+  serie <- switch(
+    metodo_cov,
+    residuos     = residuos,
+    rendimientos = sweep(X, 2L, colMeans(X, na.rm = TRUE), FUN = "-"),
+    stop("metodo_cov debe ser 'residuos' o 'rendimientos'")
+  )
   
   # 6. Desviaciones típicas: constantes; EWMA en los activos elegidos
-  sd_hat <- apply(serie, 2, sd)
-  if (!is.null(lambda)) {
-    for (i in activos_vol) {
-      e2 <- serie[, i]^2
-      s2 <- mean(e2)                             # arranque
-      for (t in seq_along(e2))                   # al acabar, s2 = previsión para mañana
-        s2 <- lambda * s2 + (1 - lambda) * e2[t]
-      sd_hat[i] <- sqrt(s2)
+  sd_hat <- apply(serie, 2L, stats::sd, na.rm = TRUE)
+  sd_hat[!is.finite(sd_hat) | sd_hat <= 0] <- 1e-8
+  
+  if (!is.null(lambda) && length(activos_vol) > 0L) {
+    idx_vol <- if (is.character(activos_vol)) match(activos_vol, activos) else as.integer(activos_vol)
+    idx_vol <- idx_vol[!is.na(idx_vol) & idx_vol >= 1L & idx_vol <= 5L]
+    
+    for (i in idx_vol) {
+      e2 <- as.numeric(serie[, i])^2
+      e2 <- e2[is.finite(e2)]
+      if (length(e2) > 0L) {
+        s2 <- mean(e2)
+        for (t in seq_along(e2)) {
+          s2 <- lambda * s2 + (1 - lambda) * e2[t]
+        }
+        sd_hat[i] <- sqrt(max(s2, 1e-16))
+      }
     }
   }
   
-  # 7. Covarianza: correlación constante + desviaciones previstas
-  D <- diag(sd_hat)
-  Sigma_hat <- D %*% stats::cor(serie) %*% D
-  Sigma_hat <- (Sigma_hat + t(Sigma_hat)) / 2    # simetría exacta
+  # 7. Covarianza: correlación robusta + desviaciones previstas + simetría exacta
+  R <- stats::cor(serie, use = "pairwise.complete.obs")
+  R[!is.finite(R)] <- 0
+  diag(R) <- 1
+  
+  D <- diag(sd_hat, nrow = 5L, ncol = 5L)
+  Sigma_hat <- D %*% R %*% D
+  Sigma_hat <- (Sigma_hat + t(Sigma_hat)) / 2
   dimnames(Sigma_hat) <- list(activos, activos)
   
-  list(mu_hat = mu_hat, Sigma_hat = Sigma_hat)
+  out <- list(mu_hat = mu_hat, Sigma_hat = Sigma_hat)
+  attr(out, "diag") <- list(
+    fallbacks  = stats::setNames(fallbacks, activos),
+    conv_codes = stats::setNames(conv_codes, activos),
+    metodos    = stats::setNames(metodos, activos)
+  )
+  out
 }
 
 
