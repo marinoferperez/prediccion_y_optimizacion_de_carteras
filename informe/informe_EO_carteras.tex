@@ -131,6 +131,12 @@ ARIMA$(3,0,0)$ frente a ARIMA$(2,0,0)$, al observar una
 reducción del error predictivo y mejoras en las carteras
 durante los experimentos de validación.
 
+También se consideró el usar modelos basados en la correlación
+entre carteras, pero ninguno de los modelos consiguió dar buenos
+resultados en el conjunto de validdación a pesar de que las correlaciones
+entre algunas carteras eran no despreciables. Por tanto, se optó por 
+tratar las 5 carteras por separado.
+
 Los modelos se reajustan diariamente incorporando las nuevas
 observaciones disponibles, sin utilizar información futura.
 
